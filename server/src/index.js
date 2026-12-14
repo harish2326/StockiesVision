@@ -89,6 +89,10 @@ app.get('/api/intraday/:symbol/pdf', ah(async (req, res) => {
   const r = { ...(await intradayReport(s)), figures: await getFigures(s).catch(() => null) };
   sendPdf(res, `StockiesVision-${r.symbol}-intraday.pdf`, (out) => streamIntradayReport(r, out));
 }));
+app.get('/api/debug/fundamentals/:symbol', ah(async (req, res) => {
+  const f = await getFundamentals(sym(req));
+  res.json({ annual: f.annual, quarterly: f.quarterly, trailing: f.trailing });
+}));
 
 app.use((err, _req, res, _next) => {
   console.error(err.message);

@@ -23,33 +23,9 @@ export async function buildLongTerm(symbol) {
   const L = annual.at(-1) ?? {}, P = annual.at(-2) ?? {}, F = annual[0] ?? {};
   const yrs = annual.length - 1;
   const d = {
-    revenueCagr: yrs > 0 ? cagr(F.revenue, L.revenue, yrs) : null,
-    netIncomeCagr: yrs > 0 ? cagr(F.netIncome, L.netIncome, yrs) : null,
-    epsGrowthLatest: P.eps > 0 && L.eps != null ? L.eps / P.eps - 1 : null,
-    grossMargin: safeDiv(T.grossProfit, T.revenue) ?? safeDiv(L.grossProfit, L.revenue),
-    operatingMargin: safeDiv(T.operatingIncome, T.revenue) ?? safeDiv(L.operatingIncome, L.revenue) ?? num(fd.operatingMargins),
-    netMargin: safeDiv(T.netIncome, T.revenue) ?? safeDiv(L.netIncome, L.revenue) ?? num(fd.profitMargins),
-    netMarginFirst: safeDiv(F.netIncome, F.revenue),
-    roe: safeDiv(T.netIncome, Bq.equity) ?? safeDiv(L.netIncome, L.equity) ?? num(fd.returnOnEquity),
-    roa: safeDiv(T.netIncome, Bq.totalAssets) ?? safeDiv(L.netIncome, L.totalAssets) ?? num(fd.returnOnAssets),
-    debtToEquity: safeDiv(Bq.totalDebt, Bq.equity) ?? safeDiv(L.totalDebt, L.equity) ?? (num(fd.debtToEquity) != null ? fd.debtToEquity / 100 : null),
-    currentRatio: safeDiv(Bq.currentAssets, Bq.currentLiabilities) ?? safeDiv(L.currentAssets, L.currentLiabilities) ?? num(fd.currentRatio),
-    interestCoverage: T.interestExpense ? safeDiv(T.operatingIncome, Math.abs(T.interestExpense)) : L.interestExpense ? safeDiv(L.operatingIncome, Math.abs(L.interestExpense)) : null,
-    ocfToNetIncome: T.netIncome > 0 ? safeDiv(T.operatingCashFlow, T.netIncome) : null,
-    fcfPositiveYears: annual.filter((r) => r.freeCashFlow != null && r.freeCashFlow > 0).length,
-    fcfYearsKnown: annual.filter((r) => r.freeCashFlow != null).length,
-    otherIncomeShare: T.pretaxIncome > 0 && T.otherIncome != null ? T.otherIncome / T.pretaxIncome : null,
-    revenueGrowthTtm: num(fd.revenueGrowth),
-    earningsGrowthTtm: num(fd.earningsGrowth),
-    pe: num(sd.trailingPE) ?? num(quote.trailingPE),
-    forwardPe: num(sd.forwardPE) ?? num(ks.forwardPE),
-    pb: num(ks.priceToBook) ?? num(quote.priceToBook),
-    peg: num(ks.pegRatio),
-    dividendYield: num(sd.dividendYield),
-    beta: num(sd.beta) ?? num(ks.beta),
-    targetMean: num(fd.targetMeanPrice),
-    analysts: num(fd.numberOfAnalystOpinions),
-    recommendation: fd.recommendationKey ?? null,
+    pe: num(sd.trailingPE) ?? num(quote.trailingPE) ?? (price && ks.trailingEps > 0 ? price / ks.trailingEps : null),
+pb: num(ks.priceToBook) ?? num(quote.priceToBook) ?? (price && ks.bookValue > 0 ? price / ks.bookValue : null),
+dividendYield: num(sd.dividendYield) ?? (price && sd.dividendRate != null ? sd.dividendRate / price : null),
   };
 
   // ---------- technicals (daily) ----------
@@ -204,7 +180,7 @@ export async function buildLongTerm(symbol) {
   return {
     symbol, name: quote.longName || quote.shortName || symbol, sector: ap.sector, industry: ap.industry, currency, financialCurrency: fcur,
     basis: { income: ttmPick.label, incomeAsOf: toIso(ttmPick.date), balance: balPick.label, balanceAsOf: toIso(balPick.date) }, exchange: quote.fullExchangeName,
-    price, change: quote.regularMarketChangePercent, marketCap: quote.marketCap,
+    price, change: quote.regularMarketChangePercent, marketCap: quote.marketCap ?? (price && ks.sharesOutstanding ? price * ks.sharesOutstanding : null),
     verdict: { label, score: overall, fundamentalScore: fundS, fundamentalLabel: lab(fundS), technicalScore: techS, pros: items.filter((x) => x.side === 'pro').length, cons: items.filter((x) => x.side === 'con').length },
     pros: items.filter((x) => x.side === 'pro'), cons: items.filter((x) => x.side === 'con'),
     metrics: d, technical: t, backtest: bt,

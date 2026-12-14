@@ -19,7 +19,7 @@ npm run dev:server                     # terminal 1
 npm run dev:client                     # terminal 2
 ```
 
-Open http://localhost:5173. Names or tickers work: `Reliance`, `TCS`, `INFY.NS`, `TCS.BO`, `AAPL`.
+Open [http://localhost:5173.](https://stockies-vision.vercel.app/) Names or tickers work: `Reliance`, `TCS`, `INFY.NS`, `TCS.BO`, `AAPL`.
 
 ## Key figures and data accuracy
 

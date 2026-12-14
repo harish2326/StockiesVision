@@ -12,6 +12,19 @@ const cleanBars = (q = []) =>
     .filter((b) => b && b.close != null && b.open != null && b.high != null && b.low != null)
     .map((b) => ({ t: new Date(b.date).getTime(), o: b.open, h: b.high, l: b.low, c: b.close, v: b.volume || 0 }));
 
+const warned = new Map();
+function warnOnce(key, msg) {
+  if (Date.now() - (warned.get(key) ?? 0) > 60000) { warned.set(key, Date.now()); console.warn(msg); }
+}
+
+// Yahoo's crumb-based calls (quote, quoteSummary) get blocked on cloud IPs.
+// After a crumb/429 failure, pause them for 10 minutes so we stop hammering Yahoo.
+let crumbBlockedUntil = 0;
+const crumbBlocked = () => Date.now() < crumbBlockedUntil;
+const noteCrumbError = (e) => {
+  if (/crumb|429|too many/i.test(e?.message || '')) crumbBlockedUntil = Date.now() + 10 * 60 * 1000;
+};
+
 export async function searchCompanies(q) {
   const res = await yf.search(q, { quotesCount: 10, newsCount: 0 }, OPTS);
   return (res.quotes || [])
@@ -19,22 +32,49 @@ export async function searchCompanies(q) {
     .map((x) => ({ symbol: x.symbol, name: x.longname || x.shortname || x.symbol, exchange: x.exchDisp || x.exchange || '' }));
 }
 
+// Fallback quote built from the chart endpoint, which does not need a crumb.
+async function quoteFromChart(symbol) {
+  const r = await yf.chart(symbol, { period1: new Date(Date.now() - 10 * DAY), interval: '1d' }, OPTS);
+  const m = r.meta || {};
+  const bars = cleanBars(r.quotes);
+  const last = bars[bars.length - 1];
+  const prev = bars[bars.length - 2];
+  const price = m.regularMarketPrice ?? last?.c ?? null;
+  const prevClose = prev?.c ?? m.previousClose ?? null;
+  return {
+    symbol: m.symbol || symbol,
+    shortName: m.shortName,
+    longName: m.longName,
+    currency: m.currency,
+    fullExchangeName: m.fullExchangeName || m.exchangeName,
+    regularMarketPrice: price,
+    regularMarketPreviousClose: prevClose,
+    regularMarketOpen: last?.o ?? null,
+    regularMarketDayHigh: m.regularMarketDayHigh ?? last?.h ?? null,
+    regularMarketDayLow: m.regularMarketDayLow ?? last?.l ?? null,
+    regularMarketVolume: m.regularMarketVolume ?? last?.v ?? null,
+    regularMarketChange: price != null && prevClose != null ? price - prevClose : null,
+    regularMarketChangePercent: price != null && prevClose ? ((price - prevClose) / prevClose) * 100 : null,
+    fiftyTwoWeekHigh: m.fiftyTwoWeekHigh ?? null,
+    fiftyTwoWeekLow: m.fiftyTwoWeekLow ?? null,
+    _source: 'yahoo-chart',
+  };
+}
+
 // 5-second cache: fresh enough for a 20-second refresh, kind to the free feed when several panels ask at once.
 export const getQuote = (symbol) =>
   cached(`q:${symbol}`, 5000, async () => {
     // Yahoo supplies the ratios and share data; Angel One (when configured) overrides the live price fields for NSE stocks.
-    const [y, a] = await Promise.allSettled([yf.quote(symbol, {}, OPTS), angel.supports(symbol) ? angel.quote(symbol) : Promise.resolve(null)]);
+    const [y, a] = await Promise.allSettled([
+      crumbBlocked() ? Promise.reject(new Error('Yahoo quote paused (rate-limited)')) : yf.quote(symbol, {}, OPTS),
+      angel.supports(symbol) ? angel.quote(symbol) : Promise.resolve(null),
+    ]);
+    if (y.status === 'rejected') { noteCrumbError(y.reason); warnOnce('yahoo-quote', `Yahoo quote failed: ${y.reason?.message}`); }
     if (a.status === 'rejected') warnOnce('angel-quote', `Angel One quote failed, using Yahoo: ${a.reason?.message}`);
     const ang = a.status === 'fulfilled' ? a.value : null;
-    if (y.status === 'rejected' && !ang) throw y.reason;
-    const base = y.status === 'fulfilled' ? y.value : {};
-    return ang ? { ...base, ...ang, _yahooPrice: base.regularMarketPrice ?? null } : { ...base, _source: 'yahoo' };
+    const base = y.status === 'fulfilled' ? y.value : ang ? {} : await quoteFromChart(symbol);
+    return ang ? { ...base, ...ang, _yahooPrice: base.regularMarketPrice ?? null } : { ...base, _source: base._source || 'yahoo' };
   });
-
-const warned = new Map();
-function warnOnce(key, msg) {
-  if (Date.now() - (warned.get(key) ?? 0) > 60000) { warned.set(key, Date.now()); console.warn(msg); }
-}
 
 export async function getDaily(symbol, years = 5) {
   const r = await yf.chart(symbol, { period1: new Date(Date.now() - years * 365 * DAY), interval: '1d' }, OPTS);
@@ -113,7 +153,9 @@ export const getFundamentals = (symbol) =>
   cached(`fund:${symbol}`, 30 * 60 * 1000, async () => {
     const modules = ['price', 'summaryDetail', 'defaultKeyStatistics', 'financialData', 'assetProfile'];
     const [summary, annual, quarterly, trailing] = await Promise.all([
-      yf.quoteSummary(symbol, { modules }, OPTS).catch((e) => { console.warn('quoteSummary failed:', e.message); return {}; }),
+      crumbBlocked()
+        ? Promise.resolve({})
+        : yf.quoteSummary(symbol, { modules }, OPTS).catch((e) => { noteCrumbError(e); warnOnce('yahoo-summary', `quoteSummary failed: ${e.message}`); return {}; }),
       series(symbol, 'annual', 6),
       series(symbol, 'quarterly', 2),
       series(symbol, 'trailing', 2),
